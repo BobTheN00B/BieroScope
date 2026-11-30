@@ -14,7 +14,60 @@ const boutons = document.querySelectorAll("button");
 let chargementEnCours = false;
 let beers = [];
 let db;
+let installationDisponible;
 
+window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installationDisponible = event;
+
+    const bouton = document.getElementById("installer");
+    bouton.style.display = "block";
+});
+
+document.getElementById("installer").addEventListener("click", async () => {
+    if (!installationDisponible) {
+        alert("L'installation n'est pas disponible sur ce navigateur.");
+        return;
+    }
+
+    installationDisponible.prompt();
+
+    const choix = await installationDisponible.userChoice;
+
+    if (choix.outcome === "accepted") {
+        console.log("Application installée !");
+    }
+
+    installationDisponible = null;
+});
+
+
+document.getElementById("installer").addEventListener("click", async () => {
+    if (!installationDisponible) {
+        alert("L'installation n'est pas disponible sur ce navigateur.");
+        return;
+    }
+
+    installationDisponible.prompt();
+
+    const choix = await installationDisponible.userChoice;
+
+    if (choix.outcome === "accepted") {
+        console.log("Application installée !");
+    }
+
+    installationDisponible = null;
+});
+
+if ('serviceWorker' in navigator) { 
+
+  navigator.serviceWorker.register('./sw.js') 
+
+    .then(() => console.log('SW enregistré')) 
+
+    .catch(console.error); 
+
+} 
 
 function createObjectStore(db) {
   return db.createObjectStore('beers', { keyPath: 'id' });
@@ -73,8 +126,6 @@ function definirChargement(enCours, message = "") {
   }
 }
  
-// Mutualise fetch, la vérification HTTP et la conversion JSON.
-// Une erreur HTTP est bien propagée vers l'action appelante.
 async function demanderJSON(route) {
   // On tente l'URL de l'énoncé en premier ; un éventuel second domaine
   // est utilisé seulement si la première requête échoue (réseau/CORS/HTTP).
@@ -192,30 +243,64 @@ formulaire.addEventListener("submit", event => {
   else rechercherBieres(nom);
 });
 
-try {
+
+async function initialiserCatalogue() {
+
   db = await initDB();
   beers = await getBeersFromDB(db);
 
-  if (beers.length === 0) {
-    definirChargement(true, "Première ouverture : synchronisation avec l'API…");
-    try {
-      // demanderJSON fait le fetch, vérifie response.ok et convertit en JSON
-      const { resultat } = await demanderJSON("/beers?page=1&per_page=75");
-      if (!Array.isArray(resultat)) throw new Error("La réponse n'est pas un tableau.");
+  afficherBieres(beers);
 
-      // On attend toutes les écritures (pas de forEach(async ...))
-      await Promise.all(resultat.map(biere => addToDB(db, biere)));
+  try {
 
-      beers = await getBeersFromDB(db);
-      console.log("Bières chargées depuis l'API et enregistrées :", beers.length);
-    } finally {
-      definirChargement(false);
+    const { resultat, base } = await demanderJSON(
+      "/beers?page=1&per_page=75"
+    );
+
+    if (!Array.isArray(resultat)) {
+      throw new Error("La réponse de l'API n'est pas un tableau.");
     }
-  } else {
-    console.log("Bières lues depuis IndexedDB, aucun appel API :", beers.length);
-  }
 
-  displayBeers(beers);
-} catch (erreur) {
-  afficherErreur(erreur);
+    const catalogueFusionne = [
+      ...resultat,
+      ...beers.filter(
+        locale => !resultat.some(
+          distante => String(distante.id) === String(locale.id)
+        )
+      )
+    ];
+
+    await new Promise((resolve, reject) => {
+
+      const transaction = db.transaction("beers", "readwrite");
+      const store = transaction.objectStore("beers");
+
+      catalogueFusionne.forEach(biere => {
+        store.put(biere);
+      });
+
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+
+    });
+
+    beers = await getBeersFromDB(db);
+
+    afficherBieres(beers, base);
+
+    statut.textContent = "Catalogue actualisé avec succès.";
+
+  } catch (erreur) {
+
+    console.error("Erreur réseau :", erreur);
+
+    afficherBieres(beers);
+
+    statut.textContent =
+      "Mode hors connexion : données locales";
+
+  }
 }
+
+initialiserCatalogue();
